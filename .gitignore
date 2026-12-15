@@ -1,2 +1,4 @@
-/target
+target
 Cargo.lock
+tests/fixtures/numgen/es6testfile.txt
+tests/fixtures/numgen/es6testfile.txt.gz

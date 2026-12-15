@@ -1,18 +1,87 @@
+#![allow(dead_code, reason = "not used in all tests")]
+#![allow(clippy::let_with_type_underscore, reason = "tests")]
+
+use std::io::Error;
+use std::io::Result as IoResult;
+use std::io::Write;
+use std::mem;
+
 use serde::Serialize;
 use serde::Serializer;
-use serde::ser::Error as _;
 use serde::ser::SerializeMap as _;
-use serde::ser::SerializeSeq as _;
 use serde::ser::SerializeStruct as _;
 use serde::ser::SerializeStructVariant as _;
 use serde::ser::SerializeTupleStruct as _;
 use serde::ser::SerializeTupleVariant as _;
-use std::io;
-use std::io::Write;
-
-pub(crate) const WRITE_FAILED: &str = "write failed";
 
 type Field<T> = (&'static str, T);
+
+// -----------------------------------------------------------------------------
+// Entries
+// -----------------------------------------------------------------------------
+
+pub(crate) struct Entries<K, V> {
+  inner: Vec<(K, V)>,
+}
+
+impl<K, V> Entries<K, V> {
+  pub(crate) fn new<I>(entries: I) -> Self
+  where
+    I: IntoIterator<Item = (K, V)>,
+  {
+    Self {
+      inner: entries.into_iter().collect(),
+    }
+  }
+}
+
+impl<K, V> Serialize for Entries<K, V>
+where
+  K: Serialize,
+  V: Serialize,
+{
+  fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+  where
+    S: Serializer,
+  {
+    let mut state: S::SerializeMap = serializer.serialize_map(None)?;
+
+    for (key, value) in &self.inner {
+      state.serialize_entry(key, value)?;
+    }
+
+    state.end()
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Object
+// -----------------------------------------------------------------------------
+
+pub(crate) struct Object {
+  inner: Entries<&'static str, u8>,
+}
+
+impl Object {
+  pub(crate) fn new<const N: usize>(keys: [&'static str; N]) -> Self {
+    Self {
+      inner: Entries::new(keys.into_iter().zip(0..)),
+    }
+  }
+}
+
+impl Serialize for Object {
+  fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+  where
+    S: Serializer,
+  {
+    self.inner.serialize(serializer)
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Shape
+// -----------------------------------------------------------------------------
 
 pub(crate) enum Shape<T> {
   UnitStruct,
@@ -29,26 +98,25 @@ impl<T> Shape<T>
 where
   T: Serialize,
 {
+  fn unit_struct<S>(serializer: S) -> Result<S::Ok, S::Error>
+  where
+    S: Serializer,
+  {
+    serializer.serialize_unit_struct("Shape")
+  }
+
+  fn newtype_struct<S>(serializer: S, value: &T) -> Result<S::Ok, S::Error>
+  where
+    S: Serializer,
+  {
+    serializer.serialize_newtype_struct("Shape", value)
+  }
+
   fn tuple_struct<S>(serializer: S, values: &[T]) -> Result<S::Ok, S::Error>
   where
     S: Serializer,
   {
-    let mut state: S::SerializeTupleStruct =
-      serializer.serialize_tuple_struct("Shape", values.len())?;
-
-    for value in values {
-      state.serialize_field(value)?;
-    }
-
-    state.end()
-  }
-
-  fn tuple_variant<S>(serializer: S, values: &[T]) -> Result<S::Ok, S::Error>
-  where
-    S: Serializer,
-  {
-    let mut state: S::SerializeTupleVariant =
-      serializer.serialize_tuple_variant("Shape", 2, "Tuple", values.len())?;
+    let mut state: _ = serializer.serialize_tuple_struct("Shape", values.len())?;
 
     for value in values {
       state.serialize_field(value)?;
@@ -61,10 +129,37 @@ where
   where
     S: Serializer,
   {
-    let mut state: S::SerializeStruct = serializer.serialize_struct("Shape", fields.len())?;
+    let mut state: _ = serializer.serialize_struct("Shape", fields.len())?;
 
     for (key, value) in fields {
       state.serialize_field(key, value)?;
+    }
+
+    state.end()
+  }
+
+  fn unit_variant<S>(serializer: S) -> Result<S::Ok, S::Error>
+  where
+    S: Serializer,
+  {
+    serializer.serialize_unit_variant("Shape", 0, "Unit")
+  }
+
+  fn newtype_variant<S>(serializer: S, value: &T) -> Result<S::Ok, S::Error>
+  where
+    S: Serializer,
+  {
+    serializer.serialize_newtype_variant("Shape", 1, "Newtype", value)
+  }
+
+  fn tuple_variant<S>(serializer: S, values: &[T]) -> Result<S::Ok, S::Error>
+  where
+    S: Serializer,
+  {
+    let mut state: _ = serializer.serialize_tuple_variant("Shape", 2, "Tuple", values.len())?;
+
+    for value in values {
+      state.serialize_field(value)?;
     }
 
     state.end()
@@ -74,8 +169,7 @@ where
   where
     S: Serializer,
   {
-    let mut state: S::SerializeStructVariant =
-      serializer.serialize_struct_variant("Shape", 3, "Struct", fields.len())?;
+    let mut state: _ = serializer.serialize_struct_variant("Shape", 3, "Struct", fields.len())?;
 
     for (key, value) in fields {
       state.serialize_field(key, value)?;
@@ -94,124 +188,51 @@ where
     S: Serializer,
   {
     match self {
-      Self::UnitStruct => serializer.serialize_unit_struct("Shape"),
-      Self::NewtypeStruct(value) => serializer.serialize_newtype_struct("Shape", value),
+      Self::UnitStruct => Self::unit_struct(serializer),
+      Self::NewtypeStruct(value) => Self::newtype_struct(serializer, value),
       Self::TupleStruct(values) => Self::tuple_struct(serializer, values),
       Self::Struct(fields) => Self::struct_fields(serializer, fields),
-      Self::UnitVariant => serializer.serialize_unit_variant("Shape", 0, "Unit"),
-      Self::NewtypeVariant(value) => {
-        serializer.serialize_newtype_variant("Shape", 1, "Newtype", value)
-      }
+      Self::UnitVariant => Self::unit_variant(serializer),
+      Self::NewtypeVariant(value) => Self::newtype_variant(serializer, value),
       Self::TupleVariant(values) => Self::tuple_variant(serializer, values),
       Self::StructVariant(fields) => Self::struct_variant(serializer, fields),
     }
   }
 }
 
-pub(crate) struct Entries<K, V, const N: usize>(pub(crate) [(K, V); N]);
+// -----------------------------------------------------------------------------
+// Fail Writer
+// -----------------------------------------------------------------------------
 
-impl<K, V, const N: usize> Serialize for Entries<K, V, N>
-where
-  K: Serialize,
-  V: Serialize,
-{
-  fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-  where
-    S: Serializer,
-  {
-    let mut map: S::SerializeMap = serializer.serialize_map(None)?;
+// Fails once `inner` bytes are written.
+pub(crate) struct FailWriter {
+  inner: usize,
+}
 
-    for (key, value) in &self.0 {
-      map.serialize_entry(key, value)?;
-    }
+impl FailWriter {
+  pub(crate) const ERROR: &str = "write failed";
 
-    map.end()
+  pub(crate) const fn new(inner: usize) -> Self {
+    Self { inner }
   }
 }
-
-pub(crate) struct IgnoredError {
-  pub(crate) next_key: bool,
-}
-
-impl Serialize for IgnoredError {
-  fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-  where
-    S: Serializer,
-  {
-    let mut map: S::SerializeMap = serializer.serialize_map(None)?;
-    let _ignored: Result<(), S::Error> = map.serialize_entry("k", &f64::NAN);
-
-    if self.next_key {
-      map.serialize_entry("z", &1)?;
-    }
-
-    map.end()
-  }
-}
-
-pub(crate) struct IgnoredElement;
-
-impl Serialize for IgnoredElement {
-  fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-  where
-    S: Serializer,
-  {
-    let mut seq: S::SerializeSeq = serializer.serialize_seq(None)?;
-
-    seq.serialize_element(&1)?;
-
-    let _ignored: Result<(), S::Error> = seq.serialize_element(&f64::NAN);
-
-    seq.serialize_element(&2)?;
-    seq.end()
-  }
-}
-
-pub(crate) struct IgnoredNested;
-
-impl Serialize for IgnoredNested {
-  fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-  where
-    S: Serializer,
-  {
-    let mut map: S::SerializeMap = serializer.serialize_map(None)?;
-    let _ignored: Result<(), S::Error> = map.serialize_entry("k", &Unfinished);
-
-    map.end()
-  }
-}
-
-pub(crate) struct Unfinished;
-
-impl Serialize for Unfinished {
-  fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-  where
-    S: Serializer,
-  {
-    let mut map: S::SerializeMap = serializer.serialize_map(None)?;
-
-    map.serialize_entry("x", &1)?;
-
-    Err(S::Error::custom("unfinished"))
-  }
-}
-
-pub(crate) struct FailWriter(pub(crate) usize);
 
 impl Write for FailWriter {
-  fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-    if self.0 == 0 {
-      return Err(io::Error::other(WRITE_FAILED));
+  fn write(&mut self, buf: &[u8]) -> IoResult<usize> {
+    if self.inner == 0 {
+      return Err(Error::other(Self::ERROR));
     }
 
-    let written: usize = buf.len().min(self.0);
+    let Some(rest) = self.inner.checked_sub(buf.len()) else {
+      return Ok(mem::take(&mut self.inner));
+    };
 
-    self.0 -= written;
+    self.inner = rest;
 
-    Ok(written)
+    Ok(buf.len())
   }
 
-  fn flush(&mut self) -> io::Result<()> {
+  fn flush(&mut self) -> IoResult<()> {
     Ok(())
   }
 }
