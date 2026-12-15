@@ -16,24 +16,59 @@ jobs:
   pre_ci:
     uses: dtolnay/.github/.github/workflows/pre_ci.yml@master
 
-  test:
-    name: Test ${{matrix.rust}}
+  numgen:
+    name: Generate es6testfile
     needs: pre_ci
+    if: needs.pre_ci.outputs.continue
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        id: cache
+        with:
+          key: numgen-${{hashFiles('tests/numgen/numgen.rs')}}
+          path: tests/fixtures/numgen/es6testfile.txt
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@nightly
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo -Zscript tests/numgen/numgen.rs
+
+  test:
+    name: Rust ${{matrix.rust}}
+    needs: [pre_ci, numgen]
     if: needs.pre_ci.outputs.continue
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        rust: [nightly, beta, stable]
+        rust: [nightly, beta, stable, 1.85.0]
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        with:
+          key: numgen-${{hashFiles('tests/numgen/numgen.rs')}}
+          path: tests/fixtures/numgen/es6testfile.txt
+          fail-on-cache-miss: true
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{matrix.rust}}
+      - if: matrix.rust == 'nightly'
+        name: Enable type layout randomization
+        run: echo RUSTFLAGS=${RUSTFLAGS}\ -Zrandomize-layout >> $GITHUB_ENV
+      - run: cargo check
+      - run: cargo check --no-default-features
       - run: cargo test
       - run: cargo test --features serde_json/arbitrary_precision
       - run: cargo test --features serde_json/preserve_order
+      - run: cargo test --test num -- --include-ignored
+      - if: matrix.rust == 'nightly' && always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Cargo.lock
+          path: Cargo.lock
+        continue-on-error: true
 
   msrv:
     name: Rust 1.85.0
@@ -42,9 +77,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.85.0
-      - run: cargo check --all-targets --all-features
+      - run: cargo build
+      - run: cargo build --no-default-features
 
   minimal:
     name: Minimal versions
@@ -53,10 +89,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
       - run: cargo generate-lockfile -Z minimal-versions
-      - run: cargo test --locked
+      - run: cargo check --locked
 
   doc:
     name: Documentation
@@ -67,10 +103,21 @@ jobs:
     env:
       RUSTDOCFLAGS: -Dwarnings
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
       - uses: dtolnay/install@cargo-docs-rs
       - run: cargo docs-rs
+
+  clippy:
+    name: Clippy
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@clippy
+      - run: cargo clippy --all-targets
+      - run: cargo clippy --manifest-path fuzz/Cargo.toml
 
   miri:
     name: Miri
@@ -78,13 +125,13 @@ jobs:
     if: needs.pre_ci.outputs.continue
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      MIRIFLAGS: -Zmiri-strict-provenance
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@miri
       - run: cargo miri setup
       - run: cargo miri test
-        env:
-          MIRIFLAGS: -Zmiri-strict-provenance
 
   fuzz:
     name: Fuzz
@@ -93,17 +140,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
       - uses: dtolnay/install@cargo-fuzz
       - run: cargo fuzz check
 
-  clippy:
-    name: Clippy
+  outdated:
+    name: Outdated
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    if: github.event_name != 'pull_request'
     steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@clippy
-      - run: cargo clippy --all-targets
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/install@cargo-outdated
+      - run: cargo outdated --workspace --exit-code 1
+      - run: cargo outdated --manifest-path fuzz/Cargo.toml --exit-code 1
