@@ -60,9 +60,13 @@ jobs:
       - run: cargo check
       - run: cargo check --no-default-features
       - run: cargo test
-      - run: cargo test --features serde_json/arbitrary_precision
-      - run: cargo test --features serde_json/preserve_order
-      - run: cargo test --test num -- --include-ignored
+      - run: cargo test --no-default-features
+      - run: cargo test --no-default-features --features serde_json/arbitrary_precision
+      - run: cargo test --no-default-features --features serde_json/preserve_order
+      - run: cargo test --no-default-features --features raw_value
+      - run: cargo test --no-default-features --features raw_value,serde_json/arbitrary_precision
+      - run: cargo test --no-default-features --features raw_value,serde_json/preserve_order
+      - run: cargo test --no-default-features --test num -- --ignored
       - if: matrix.rust == 'nightly' && always()
         uses: actions/upload-artifact@v7
         with:
