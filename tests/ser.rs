@@ -2,6 +2,8 @@ use serde_jcs as jcs;
 use serde_json::Error;
 use serde_json::Value;
 use serde_json::error::Category;
+
+#[cfg(feature = "raw_value")]
 use serde_json::value::RawValue;
 
 use crate::types::Entries;
@@ -15,8 +17,10 @@ use crate::utils::assert_json;
 use crate::utils::assert_json_err;
 use crate::utils::assert_json_lossy;
 use crate::utils::assert_writer;
-use crate::utils::raw;
 use crate::utils::value;
+
+#[cfg(feature = "raw_value")]
+use crate::utils::raw;
 
 #[path = "common/types.rs"]
 mod types;
@@ -276,13 +280,17 @@ fn objects_values() {
 // Raw
 // -----------------------------------------------------------------------------
 
+#[cfg(feature = "raw_value")]
 #[test]
 fn raw_numbers_overflow() {
-  let value: Error = jcs::to_string(&raw("[1e400]")).unwrap_err();
+  let loose: Error = jcs::to_string(&raw("[1e400]")).unwrap_err();
+  let exact: Error = jcs::strict::to_string(&raw("[-1e400]")).unwrap_err();
 
-  assert_eq!(value.classify(), Category::Io);
+  assert_eq!(loose.classify(), Category::Io);
+  assert_eq!(exact.classify(), Category::Io);
 }
 
+#[cfg(feature = "raw_value")]
 #[test]
 fn raw_integers_unsafe() {
   let exact: &str = "[9007199254740992,-9007199254740994,1152921504606847000]";
@@ -294,20 +302,23 @@ fn raw_integers_unsafe() {
   assert_json_lossy(raw("18446744073709551615"), "18446744073709552000");
 }
 
+#[cfg(feature = "raw_value")]
 #[test]
 fn raw_integers_wide() {
-  assert_json(raw("18446744073709551616"), "18446744073709552000");
-  assert_json(raw("-9223372036854775809"), "-9223372036854776000");
-  assert_json(raw("295147905179352830000"), "295147905179352830000");
-  assert_json(raw("1000000000000000000000"), "1e+21");
+  assert_json_lossy(raw("18446744073709551616"), "18446744073709552000");
+  assert_json_lossy(raw("-9223372036854775809"), "-9223372036854776000");
+  assert_json_lossy(raw("295147905179352830000"), "295147905179352830000");
+  assert_json_lossy(raw("1000000000000000000000"), "1e+21");
 }
 
+#[cfg(feature = "raw_value")]
 #[test]
 fn raw_keys_duplicate() {
   assert_json_err(raw(r#"{"a":1,"a":2}"#), DUPLICATE_KEY);
   assert_json_err(raw(r#"{"a":1,"\u0061":2}"#), DUPLICATE_KEY);
 }
 
+#[cfg(feature = "raw_value")]
 #[test]
 fn raw_number_token() {
   let source: &str = r#"{"$serde_json::private::Number":"1.50"}"#;
@@ -321,6 +332,7 @@ fn raw_number_token() {
   assert_json(raw(double), sorted);
 }
 
+#[cfg(feature = "raw_value")]
 #[test]
 fn raw_objects() {
   let source: &str = r#"{"b":[2.50,1e3],"a":"€"}"#;
@@ -332,6 +344,7 @@ fn raw_objects() {
   assert_json(value(nested), expect);
 }
 
+#[cfg(feature = "raw_value")]
 #[test]
 fn raw_fields() {
   let inner: Box<RawValue> = raw(r#"{"y":1e3,"x":2.50}"#);
@@ -380,6 +393,7 @@ fn writer_failed() {
   }
 }
 
+#[cfg(feature = "raw_value")]
 #[test]
 fn writer_raw() {
   assert_writer(raw(ARRAY), r#"[{"a":[true,{}],"b":1},[],"é",2.5]"#);

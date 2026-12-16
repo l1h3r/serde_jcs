@@ -10,7 +10,7 @@ keywords = ["json", "serde", "serialization"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/l1h3r/serde_jcs"
 rust-version = "1.85"
-exclude = [".github", "release.toml", "rustfmt.toml", "tests"]
+exclude = [".github", "rustfmt.toml"]
 
 [package.metadata.docs.rs]
 targets = ["x86_64-unknown-linux-gnu"]
@@ -27,10 +27,16 @@ rustdoc-args = [
 ryu-js = { version = "1.0.0", default-features = false }
 serde = { version = "1.0.166", default-features = false }
 serde_json = { version = "1.0.105", default-features = false, features = ["std", "float_roundtrip"] }
-serde-transcode = { version = "1.2.0", default-features = false }
+serde-transcode = { version = "1.2.0", default-features = false, optional = true }
 
 [dev-dependencies]
 serde_json = { version = "1.0.105", features = ["raw_value"] }
+
+[features]
+default = []
+
+# Provide support for serializing serde_json's RawValue type.
+raw_value = ["dep:serde-transcode"]
 
 # ------------------------------------------------------------------------------
 # Rustc Lints
