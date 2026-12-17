@@ -17,7 +17,7 @@ Add the following to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-serde_jcs = "0.4.0"
+serde_jcs = "1.0.0"
 ```
 
 Use `serde_jcs::to_string` as a drop-in replacement for `serde_json::to_string`.
